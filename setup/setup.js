@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // One-time setup for what a plugin can't do on its own. Run after installing the plugin:
-//   node setup/setup.js              add the Explore agent, the handover allow rules and a compact window
+//   node setup/setup.js              add the Explore agent and the handover allow rules
 //   node setup/setup.js --no-explore same, without the Explore agent
 //   node setup/setup.js --uninstall  remove what this script added
 // Safe to re-run. settings.json and any replaced file are backed up to ~/.claude/backups/ first.
@@ -46,7 +46,7 @@ if (args.includes('--uninstall')) {
   const wasOurs = ours(EXPLORE);
   if (wasOurs) fs.unlinkSync(EXPLORE);
   fs.writeFileSync(SETTINGS, JSON.stringify(s, null, 2) + '\n');
-  console.log(`Removed the allow rules${wasOurs ? ' and the Explore agent' : ''}. autoCompactWindow left as it is.
+  console.log(`Removed the allow rules${wasOurs ? ' and the Explore agent' : ''}. autoCompactWindow left as it is (earlier versions set 250000).
 Backup: ${BACKUP}
 To remove the plugin too: claude plugin uninstall token-saver@token-saver`);
   process.exit(0);
@@ -54,10 +54,7 @@ To remove the plugin too: claude plugin uninstall token-saver@token-saver`);
 
 (s.permissions ||= {}).allow ||= [];
 s.permissions.allow.push(...RULES);
-// Handover fires at 200K tokens, so compaction must come later. An existing window is kept.
-if (s.autoCompactWindow == null) s.autoCompactWindow = 250000;
-else if (s.autoCompactWindow <= 200000)
-  console.log(`Note: autoCompactWindow is ${s.autoCompactWindow}. Set HANDOVER_AT_TOKENS in your shell to ~50K below it.`);
+// No autoCompactWindow any more: the handover hook reads the live window (/autocompact, settings, env) itself.
 fs.writeFileSync(SETTINGS, JSON.stringify(s, null, 2) + '\n');
 
 if (!args.includes('--no-explore')) {

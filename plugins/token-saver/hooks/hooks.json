@@ -40,11 +40,23 @@
     ],
     "SessionStart": [
       {
-        "matcher": "compact",
+        "matcher": "compact|clear|startup",
         "hooks": [
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/handover.js\" sessionstart",
+            "timeout": 10,
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/handover.js\" sessionend",
             "timeout": 10,
             "onFailure": "continue"
           }

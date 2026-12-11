@@ -8,7 +8,7 @@ A Claude Code plugin that cuts context use and cost:
 
 - **Read-size guard** (PreToolUse hook): blocks a full `Read` of text files over 400 lines and bare `cat`/`Get-Content` dumps. Claude is told to read a line range or use `bulk-read`.
 - **bulk-read** (skill): sends large files and one question to Haiku in a one-shot headless `claude -p` call. Only the answer, with `file:line` references, enters your context. Uses your normal Claude Code login.
-- **Handover** (hooks): at about 200K tokens, Claude is asked to write a short handover file (goal, state, decisions, next step) to `~/.claude-handovers/`. The PreCompact hook feeds it into the compaction summary, and SessionStart loads it back after compaction.
+- **Handover instead of compaction** (hooks + `/handoff`): about 50K tokens before your auto-compact window, Claude writes a short handover file (goal, state, decisions, next step) to `~/.claude-handovers/`, finishes its current step and asks you to run `/clear`. The fresh session loads the handover automatically, so you continue with a clean context instead of a summary of a summary. Run `/handoff [goal]` to do the same at any time. If compaction happens anyway, the handover goes into its summary and is loaded back after it.
 - **Subagents**: `runner` (Haiku) runs tests or builds and returns only the failures; `reviewer` (Sonnet) reviews a diff before a commit.
 
 ## Install
@@ -30,7 +30,6 @@ git clone https://github.com/alaturqua/claude-token-saver && node claude-token-s
 A plugin can't do these, so the setup script does them in `~/.claude/`:
 
 - Adds allow rules `Edit(~/.claude-handovers/**)` and `Read(~/.claude-handovers/**)`, so the handover write doesn't prompt.
-- Sets `autoCompactWindow: 250000` if you have none. The handover must fire before compaction.
 - Copies a Haiku `Explore` agent to `~/.claude/agents/` (it replaces the built-in Explore; a plugin agent can't). Skip with `--no-explore`.
 - Removes hook entries from an older manual install of these scripts, so nothing runs twice.
 
@@ -48,7 +47,14 @@ Set these in your shell, not in `settings.json` `env` (that would override per-s
 
 | Variable | Default | Effect |
 |---|---|---|
-| `HANDOVER_AT_TOKENS` | 200000 | Context size that triggers the handover request. Keep it ~50K below `autoCompactWindow`. |
+| `HANDOVER_AT_TOKENS` | auto-compact window − 50K | Fixed context size that triggers the handover request, instead of following the window. |
+| `HANDOVER_STRICT` | off | `1` blocks automatic compaction once a handover exists, so `/clear` is the only way on. Blocked before the hard limit, the session continues uncompacted; at the hard limit the request fails until you `/clear`. Manual `/compact` still works. |
+
+The handover threshold follows the window Claude Code will really compact at, read on each check: `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, then `autoCompactWindow` per model (`modelSettings`, what `/autocompact` saves) or top-level, in `.claude/settings.local.json`, `.claude/settings.json` and `~/.claude/settings.json`. `auto` means about 400K on 1M-context models and the full window on smaller ones. With auto-compact off (`autoCompactEnabled: false` or `DISABLE_AUTO_COMPACT=1`), the window is the model's context size. So a 400K window hands over at 350K, a 250K window at 200K.
+
+### How `/clear` picks up the handover
+
+`/clear` starts a session with a new ID. The SessionEnd hook remembers the old session's handover, and the SessionStart hook (source `clear`) in the same folder loads it, once, within 10 minutes. A plain new session (`startup`) only gets the path of the last handover from the past 7 days, with a note to read it if your request continues that work. Claude can't run `/clear` for you, so each handover costs one keystroke.
 
 Handover files older than 30 days are deleted automatically.
 
