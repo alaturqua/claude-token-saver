@@ -1,7 +1,7 @@
 // Self-check for handover.js. Run: node handover.test.js
 // Uses a temporary home folder, so your own settings and handovers are never read or touched.
 const fs = require('fs'), path = require('path'), os = require('os');
-const { execFileSync, spawnSync } = require('child_process');
+const { execFileSync } = require('child_process');
 const h = path.join(__dirname, 'handover.js');
 const d = fs.mkdtempSync(path.join(os.tmpdir(), 'handovertest-'));
 const home = path.join(d, 'home'), cwd = path.join(d, 'repo');
@@ -10,7 +10,7 @@ fs.mkdirSync(cwd);
 const slug = cwd.replace(/[:\\/]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(-120);
 const hroot = path.join(home, '.claude-handovers'), hdir = path.join(hroot, slug);
 const base = { ...process.env, HOME: home, USERPROFILE: home };
-for (const k of ['HANDOVER_AT_TOKENS', 'HANDOVER_STRICT', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'DISABLE_AUTO_COMPACT',
+for (const k of ['HANDOVER_AT_TOKENS', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'DISABLE_AUTO_COMPACT',
   'CLAUDE_CODE_DISABLE_1M_CONTEXT']) delete base[k];
 const userSettings = (s) => fs.writeFileSync(path.join(home, '.claude', 'settings.json'), JSON.stringify(s));
 
@@ -31,7 +31,7 @@ function check(name, ok) { if (!ok) fail++; console.log(`${name.padEnd(44)} ${ok
 // Threshold follows the live auto-compact window, 50K (or 20% if smaller) before it.
 check('auto window, 1M model: quiet at 340K', !fires(340000));
 let o = fires(360000);
-check('auto window, 1M model: fires at 360K', o.includes('near 400000') && o.includes('/clear') && o.includes('360000 tokens'));
+check('auto window, 1M model: fires at 360K', o.includes('near 400000') && o.includes('/clear') && o.includes('continue your task') && o.includes('360000 tokens'));
 check('auto window, 200K model: fires at 165K', fires(165000, { context_window: { context_window_size: 200000 } }).includes('near 200000'));
 check('Haiku without window size: 200K', fires(165000, {}, {}, 'claude-haiku-5-5').includes('near 200000'));
 check('DISABLE_1M_CONTEXT: 200K window', fires(165000, {}, { CLAUDE_CODE_DISABLE_1M_CONTEXT: '1' }).includes('near 200000'));
@@ -75,21 +75,21 @@ check('sessionstart clear, other cwd: nothing', !run('sessionstart', { session_i
 o = JSON.parse(run('sessionstart', { session_id: 'new', cwd, source: 'clear' }) || '{}');
 check('sessionstart clear: loads old handover', /before \/clear[\s\S]*ship it/.test(o.hookSpecificOutput?.additionalContext || ''));
 check('sessionstart clear: only once', !run('sessionstart', { session_id: 'new2', cwd, source: 'clear' }));
+fs.rmSync(path.join(hdir, `.${sid}.armed-off`), { force: true });
 const hour = new Date(Date.now() - 3600e3); fs.utimesSync(own, hour, hour);
 run('sessionend', { session_id: sid, cwd, reason: 'clear' });
 check('stale handover (> 30 min): no pointer', !fs.existsSync(path.join(hdir, '.last.json')));
+fs.writeFileSync(path.join(hdir, `.${sid}.armed-off`), '1');
+run('sessionend', { session_id: sid, cwd, reason: 'clear' });
+check('old file but threshold hit: pointer', fs.existsSync(path.join(hdir, '.last.json')));
+fs.unlinkSync(path.join(hdir, `.${sid}.armed-off`));
 fs.utimesSync(own, new Date(), new Date());
 run('sessionend', { session_id: sid, cwd, reason: 'prompt_input_exit' });
 check('clear after an exit: not loaded', !run('sessionstart', { session_id: 'n3', cwd, source: 'clear' }));
 o = JSON.parse(run('sessionstart', { session_id: 'n4', cwd, source: 'startup' }) || '{}').hookSpecificOutput?.additionalContext || '';
 check('startup: names the last handover only', o.includes(`${sid}.md`) && !o.includes('ship it'));
 
-const strict = (trigger) => spawnSync(process.execPath, [h, 'precompact'],
-  { input: JSON.stringify({ session_id: sid, cwd, trigger }), encoding: 'utf8', env: { ...base, HANDOVER_STRICT: '1' } });
-let r = strict('auto');
-check('strict: blocks auto-compaction (exit 2)', r.status === 2 && r.stderr.includes('/clear'));
-check('strict: manual /compact still works', strict('manual').status === 0);
-check('strict off: auto-compaction allowed', run('precompact', { session_id: sid, cwd, trigger: 'auto' }).includes('Preserve'));
+check('auto-compaction never blocked', run('precompact', { session_id: sid, cwd, trigger: 'auto' }).includes('Preserve'));
 o = execFileSync(process.execPath, [h, 'path', 'abc'], { cwd, encoding: 'utf8', env: base }).trim();
 check('path mode: prints this folder\'s file', o === path.join(hdir, 'abc.md').replace(/\\/g, '/'));
 

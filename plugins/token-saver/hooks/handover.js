@@ -2,10 +2,9 @@
 // Usage: node handover.js posttool|precompact|sessionend|sessionstart   (hook input on stdin)
 //        node handover.js path <session_id>                              (prints this folder's handover path)
 //   posttool:     once context nears the auto-compact window (read live from your settings, see compactWindow), append a
-//                 one-time request to the tool result: write the handover, finish the current step, tell the user to /clear.
-//                 Mid-turn, so it adds no Stop and also covers long turns. Re-armed after each compaction.
+//                 one-time request to the tool result: write the handover, keep working, suggest /clear at the turn's end.
+//                 Mid-turn, so it adds no Stop and never halts work; if the turn runs on, compaction uses the handover.
 //   precompact:   stdout = instructions for the compaction summary; re-arms the guard; purges handovers > 30 days.
-//                 HANDOVER_STRICT=1: blocks auto-compaction once a handover exists (exit 2), so /clear is the way on.
 //   sessionend:   remembers this session's handover, so the session /clear starts can pick it up.
 //   sessionstart: compact = load own handover; clear = load the one from before /clear; startup = name the last one.
 // Files: ~/.claude-handovers/<cwd-slug>/<session_id>.md (not under ~/.claude: protected path, writes there prompt or fail)
@@ -111,9 +110,9 @@ function posttool(input, p) {
     '(Read it first if it exists: the Write tool refuses a file changed since your last Read; never append to it from a shell), ' +
     'then rewrite it whole with the Write tool, under 80 lines, plain markdown: ## Goal (the user\'s request in their words), ## State (done / in progress, ' +
     'with evidence), ## Decisions (each with why), ## Open items and risks, ## Next step (exact command or edit), ## Key refs ' +
-    '(absolute paths, PR/ticket IDs, run IDs, profiles, branch). Facts only, mark anything unverified. Then finish only the step ' +
-    'you are on, start nothing new, and end your turn telling the user: "Handover saved. Run /clear to continue in a fresh ' +
-    'context; the handover loads automatically."';
+    '(absolute paths, PR/ticket IDs, run IDs, profiles, branch). Facts only, mark anything unverified. Then continue your task. ' +
+    'Before you end this turn, update the handover if anything changed, and add one line for the user: "Context is large: ' +
+    'run /clear to continue in a fresh context; the handover loads automatically." Do not ask the user to compact.';
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } }));
 }
 
@@ -131,14 +130,8 @@ function purge(root) {
 }
 
 function precompact(input, p) {
-  const has = fs.existsSync(p.file);
-  // Blocked proactively, the session continues uncompacted; blocked at the hard limit, the request fails until /clear.
-  if (process.env.HANDOVER_STRICT === '1' && input.trigger === 'auto' && has) {
-    process.stderr.write(`token-saver: auto-compaction blocked (HANDOVER_STRICT=1). Handover: ${fwd(p.file)}. Run /clear to continue fresh.`);
-    process.exit(2);
-  }
   try { fs.unlinkSync(p.marker); } catch {}
-  const hint = has ? ` A handover file exists at ${fwd(p.file)}; name its path in the summary.` : '';
+  const hint = fs.existsSync(p.file) ? ` A handover file exists at ${fwd(p.file)}; name its path in the summary.` : '';
   process.stdout.write(
     'Preserve in the summary: the user\'s goal in their words; decisions with their reasons; what is done and verified ' +
     'vs. unverified; open items and the next step; exact absolute paths, commands, branch, PR/ticket/run IDs, environment ' +
@@ -147,8 +140,8 @@ function precompact(input, p) {
 
 // The session /clear starts has a new session_id; this pointer is the only link back to the old one's handover.
 function sessionend(input, p) {
-  // Only a fresh handover: one left from a finished task must not steer an unrelated /clear.
-  if (!fs.existsSync(p.file) || Date.now() - fs.statSync(p.file).mtimeMs > 30 * 60e3) return;
+  // Only a live handover: threshold hit since the last compaction (marker), or written in the last 30 min (/handoff).
+  if (!fs.existsSync(p.file) || (!fs.existsSync(p.marker) && Date.now() - fs.statSync(p.file).mtimeMs > 30 * 60e3)) return;
   fs.writeFileSync(p.last, JSON.stringify({ file: p.file, reason: input.reason || 'other', at: Date.now() }));
 }
 
@@ -169,7 +162,7 @@ function sessionstart(input, p) {
   }
   if (!fs.existsSync(file)) return;
   const body = fs.readFileSync(file, 'utf8').slice(0, 8000);
-  out(`${intro} (${fwd(file)}). Continue from it:\n\n${body}`);
+  out(`${intro} (${fwd(file)}). Continue from it, unless the user's next request is about something else; then ignore it:\n\n${body}`);
 }
 
 function out(additionalContext) {
