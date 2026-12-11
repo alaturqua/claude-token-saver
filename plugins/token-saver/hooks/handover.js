@@ -56,7 +56,8 @@ function posttool(input, dir, file, marker) {
   const fwd = file.replace(/\\/g, '/');
   const additionalContext =
     `Context is at ${tokens} tokens; auto-compaction is near. As your next step, write (or update) the handover file ${fwd} ` +
-    'with the Write tool, under 80 lines, plain markdown: ## Goal (the user\'s request in their words), ## State (done / in progress, ' +
+    '(Read it first if it exists: the Write tool refuses a file changed since your last Read; never append to it from a shell), ' +
+    'then rewrite it whole with the Write tool, under 80 lines, plain markdown: ## Goal (the user\'s request in their words), ## State (done / in progress, ' +
     'with evidence), ## Decisions (each with why), ## Open items and risks, ## Next step (exact command or edit), ## Key refs ' +
     '(absolute paths, PR/ticket IDs, run IDs, profiles, branch). Facts only, mark anything unverified. Then continue your task; ' +
     'do not ask the user to clear or compact.';
